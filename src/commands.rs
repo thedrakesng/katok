@@ -34,9 +34,24 @@ pub(crate) fn run(
             archive_path,
             semantic_dir,
         ),
-        Commands::Sync { source, path, json } => {
+        Commands::Sync {
+            source,
+            path,
+            chats,
+            no_chunks,
+            json,
+        } => {
             let source = source.unwrap_or_else(|| config.source_adapter.clone());
-            run_sync(&source, path, json, &config, &archive_path, &data_dir)
+            let options = SyncOptions { chats, no_chunks };
+            run_sync(
+                &source,
+                path,
+                json,
+                &options,
+                &config,
+                &archive_path,
+                &data_dir,
+            )
         }
         Commands::Index {
             full,
@@ -131,26 +146,37 @@ fn macos_probe_payload(enabled: bool, data_dir: &Path) -> serde_json::Value {
     }
 }
 
+struct SyncOptions {
+    chats: Vec<String>,
+    no_chunks: bool,
+}
+
 fn run_sync(
     source: &str,
     path: Option<PathBuf>,
     json: bool,
+    options: &SyncOptions,
     config: &KatokConfig,
     archive_path: &Path,
     data_dir: &Path,
 ) -> Result<()> {
     let adapter = adapter_for_source(source, path, data_dir)?;
-    let messages = adapter.messages().context("read source messages")?;
+    let mut messages = adapter.messages().context("read source messages")?;
+    if !options.chats.is_empty() {
+        messages.retain(|message| options.chats.iter().any(|chat| chat == &message.chat_name));
+    }
     let archive = Archive::open(archive_path).context("open archive")?;
     let mut report = archive.sync_messages(&messages).context("sync messages")?;
-    report.chunks = rebuild_chunks_with_settings(
-        &archive,
-        ChunkSettings {
-            group_gap_seconds: config.chunk_gap_group_seconds,
-            direct_gap_seconds: config.chunk_gap_direct_seconds,
-        },
-    )
-    .context("rebuild chunks")?;
+    if !options.no_chunks {
+        report.chunks = rebuild_chunks_with_settings(
+            &archive,
+            ChunkSettings {
+                group_gap_seconds: config.chunk_gap_group_seconds,
+                direct_gap_seconds: config.chunk_gap_direct_seconds,
+            },
+        )
+        .context("rebuild chunks")?;
+    }
     freshness::record_sync(data_dir, source, report.total_messages, report.chunks)?;
     print_payload(json, &report)
 }

@@ -93,6 +93,12 @@ katok search bm25 "지난주 미팅 자료" --limit 30 --json
 
 각 `search` 명령은 `--limit <N>`(기본 10)으로 반환할 결과 개수를 조절할 수 있습니다.
 
+특정 채팅방만 보관하고 디스크 쓰기를 줄이려면 `sync`에 `--chat <채팅방 이름>`(여러 번 지정 가능)과 `--no-chunks`를 사용합니다. `--chat`은 이름이 정확히 같은 방의 메시지만 보관하고, 이미 보관된 다른 방 메시지는 그대로 둡니다. `--no-chunks`는 chunk와 keyword 색인 재생성을 건너뛰므로, 검색 결과를 갱신하려면 이 옵션 없이 `sync`를 다시 실행하세요.
+
+```bash
+katok sync --source macos --chat "가족" --no-chunks --json
+```
+
 검색 최신성이 중요하면 검색 전에 항상 `katok doctor --json`의 `freshness`를 확인하세요. 이 기본 doctor는 macOS app data probe를 실행하지 않으므로 권한 prompt 없이 사용할 수 있습니다. `sync_before_search`가 `true`이면 `katok sync --source macos --json`을 먼저 실행하고, `index_before_semantic_search`가 `true`이면 `katok index --json`을 실행한 뒤 semantic search를 사용합니다.
 
 검색 결과에서 더 넓은 맥락이 필요하면 chunk 명령을 사용합니다.

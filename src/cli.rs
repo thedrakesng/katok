@@ -24,6 +24,14 @@ pub(crate) enum Commands {
         #[arg(long)]
         source: Option<String>,
         path: Option<PathBuf>,
+        /// Only archive messages from chats with this exact name (repeatable).
+        /// Messages already archived from other chats are kept as they are.
+        #[arg(long = "chat", value_name = "CHAT_NAME")]
+        chats: Vec<String>,
+        /// Skip rebuilding chunks and the keyword index after syncing messages.
+        /// Existing chunks are left untouched; run a sync without this flag to refresh them.
+        #[arg(long)]
+        no_chunks: bool,
         #[arg(long)]
         json: bool,
     },

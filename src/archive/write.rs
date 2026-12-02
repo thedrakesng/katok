@@ -14,6 +14,9 @@ enum MessageChange {
 
 impl Archive {
     pub fn sync_messages(&self, messages: &[RawMessage]) -> Result<SyncReport> {
+        // One transaction per sync: per-row autocommit forces a journal write and
+        // fsync for every message and cursor update, which multiplies disk writes.
+        let tx = self.conn.unchecked_transaction().map_err(Error::Sql)?;
         let mut inserted = 0usize;
         let mut updated = 0usize;
         for message in messages {
@@ -23,6 +26,7 @@ impl Archive {
             updated += usize::from(change == MessageChange::Updated);
             self.update_cursor(message)?;
         }
+        tx.commit().map_err(Error::Sql)?;
         Ok(SyncReport {
             inserted_messages: inserted,
             updated_messages: updated,
@@ -36,6 +40,7 @@ impl Archive {
         chunks: &[ChunkDraft],
         parents: &[ParentChunkDraft],
     ) -> Result<()> {
+        let tx = self.conn.unchecked_transaction().map_err(Error::Sql)?;
         self.conn
             .execute_batch(
                 "DELETE FROM chunk_parent_refs;
@@ -52,7 +57,8 @@ impl Archive {
         for parent in parents {
             self.insert_parent_chunk(parent)?;
         }
-        self.rebuild_parent_refs()
+        self.rebuild_parent_refs()?;
+        tx.commit().map_err(Error::Sql)
     }
 
     fn upsert_chat(&self, message: &RawMessage) -> Result<()> {

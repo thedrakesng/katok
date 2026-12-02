@@ -397,3 +397,111 @@ fn cli_resync_refreshes_existing_message_chat_name() {
         .stdout(predicate::str::contains("\"chat_name\": \"Alice, Bob\""))
         .stdout(predicate::str::contains("\"chat_name\": \"chat-100\"").not());
 }
+
+fn sync_args<'a>(data_dir: &'a str, fixture: &'a str, extra: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "--data-dir",
+        data_dir,
+        "sync",
+        "--source",
+        "fixture",
+        fixture,
+    ];
+    args.extend_from_slice(extra);
+    args.push("--json");
+    args
+}
+
+fn archive_count(data_dir: &std::path::Path, sql: &str) -> i64 {
+    let conn = rusqlite::Connection::open(data_dir.join("archive.sqlite3")).expect("open archive");
+    conn.query_row(sql, [], |row| row.get(0)).expect("count")
+}
+
+#[test]
+fn cli_sync_chat_filter_keeps_only_named_chats() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let data_dir = dir.path().to_str().expect("utf8 path");
+    let fixture = dir.path().join("two_chats.jsonl");
+    std::fs::write(
+        &fixture,
+        "{\"account_hash\":\"acct-x\",\"chat_id\":\"1\",\"chat_name\":\"Keep Room\",\"chat_type\":\"group\",\"message_id\":\"k1\",\"sender_id\":\"u1\",\"sender_nickname\":\"a\",\"timestamp\":\"2026-01-01T09:00:00Z\",\"text\":\"keep\",\"message_type\":\"text\",\"reply_to_message_id\":null}\n\
+         {\"account_hash\":\"acct-x\",\"chat_id\":\"2\",\"chat_name\":\"Other Room\",\"chat_type\":\"group\",\"message_id\":\"o1\",\"sender_id\":\"u2\",\"sender_nickname\":\"b\",\"timestamp\":\"2026-01-01T09:01:00Z\",\"text\":\"skip\",\"message_type\":\"text\",\"reply_to_message_id\":null}\n",
+    )
+    .expect("write fixture");
+    let fixture = fixture.to_str().expect("utf8 path");
+
+    Command::cargo_bin("katok")
+        .expect("katok binary")
+        .args(sync_args(data_dir, fixture, &["--chat", "Keep Room"]))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"inserted_messages\": 1"));
+
+    assert_eq!(
+        archive_count(
+            dir.path(),
+            "SELECT COUNT(*) FROM messages WHERE chat_name = 'Keep Room'"
+        ),
+        1
+    );
+    assert_eq!(
+        archive_count(
+            dir.path(),
+            "SELECT COUNT(*) FROM messages WHERE chat_name = 'Other Room'"
+        ),
+        0
+    );
+}
+
+#[test]
+fn cli_sync_no_chunks_leaves_existing_chunks_untouched() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let data_dir = dir.path().to_str().expect("utf8 path");
+    let fixture = fixture_path("replies.jsonl");
+
+    Command::cargo_bin("katok")
+        .expect("katok binary")
+        .args(sync_args(data_dir, &fixture, &[]))
+        .assert()
+        .success();
+    let chunks_before = archive_count(dir.path(), "SELECT COUNT(*) FROM chunks");
+    let rowids_before = archive_count(dir.path(), "SELECT COALESCE(SUM(rowid), 0) FROM chunks");
+    assert!(chunks_before > 0);
+
+    let extra = dir.path().join("extra.jsonl");
+    std::fs::write(
+        &extra,
+        "{\"account_hash\":\"acct-synthetic\",\"chat_id\":\"chat-group-1\",\"chat_name\":\"Synthetic Team\",\"chat_type\":\"group\",\"message_id\":\"m-new\",\"sender_id\":\"u1\",\"sender_nickname\":\"민지\",\"timestamp\":\"2026-01-02T09:00:00Z\",\"text\":\"새 메시지\",\"message_type\":\"text\",\"reply_to_message_id\":null}\n",
+    )
+    .expect("write fixture");
+
+    Command::cargo_bin("katok")
+        .expect("katok binary")
+        .args(sync_args(
+            data_dir,
+            extra.to_str().expect("utf8 path"),
+            &["--no-chunks"],
+        ))
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("\"inserted_messages\": 1"))
+        .stdout(predicate::str::contains(format!(
+            "\"chunks\": {chunks_before}"
+        )));
+
+    assert_eq!(
+        archive_count(dir.path(), "SELECT COUNT(*) FROM chunks"),
+        chunks_before
+    );
+    assert_eq!(
+        archive_count(dir.path(), "SELECT COALESCE(SUM(rowid), 0) FROM chunks"),
+        rowids_before
+    );
+    assert_eq!(
+        archive_count(
+            dir.path(),
+            "SELECT COUNT(*) FROM messages WHERE message_id = 'm-new'"
+        ),
+        1
+    );
+}
